@@ -46,6 +46,7 @@ public final class SecureEnclaveCaManager {
             kSecClass as String: kSecClassKey,
             kSecAttrApplicationTag as String: keyTag,
             kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
+            kSecAttrKeyClass as String: kSecAttrKeyClassPrivate,
             kSecReturnRef as String: true
         ]
         var item: CFTypeRef?
@@ -57,27 +58,27 @@ public final class SecureEnclaveCaManager {
     }
 
     private func generateKey(useSecureEnclave: Bool) throws -> SecKey {
-        var acError: Unmanaged<CFError>?
-        let flags: SecAccessControlCreateFlags = useSecureEnclave
-            ? [.privateKeyUsage, .userPresence]
-            : [.userPresence]
-
-        guard let accessControl = SecAccessControlCreateWithFlags(
-            kCFAllocatorDefault,
-            kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
-            flags,
-            &acError
-        ) else {
-            let desc = acError?.takeRetainedValue().localizedDescription ?? "unknown access control error"
-            throw CaManagerError.keyGenerationFailed(desc)
-        }
-
         var privateAttrs: [String: Any] = [
             kSecAttrIsPermanent as String: true,
-            kSecAttrApplicationTag as String: keyTag,
-            kSecAttrAccessControl as String: accessControl
+            kSecAttrApplicationTag as String: keyTag
         ]
-        if !useSecureEnclave {
+
+        if useSecureEnclave {
+            var acError: Unmanaged<CFError>?
+            guard let accessControl = SecAccessControlCreateWithFlags(
+                kCFAllocatorDefault,
+                kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+                [.privateKeyUsage, .userPresence],
+                &acError
+            ) else {
+                let desc = acError?.takeRetainedValue().localizedDescription ?? "unknown access control error"
+                throw CaManagerError.keyGenerationFailed(desc)
+            }
+            privateAttrs[kSecAttrAccessControl as String] = accessControl
+        } else {
+            // Omit kSecAttrAccessControl in the standard Keychain fallback so ad-hoc signed builds
+            // do not require Data Protection Keychain entitlements (-34018); signMessage still
+            // enforces user presence via LAContext.
             privateAttrs[kSecAttrLabel as String] = "SSH Gate macOS CA"
         }
 
