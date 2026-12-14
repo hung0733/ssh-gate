@@ -55,6 +55,7 @@ type AccessRequest struct {
 	Port            int           `json:"port"`
 	TargetLinuxUser string        `json:"target_linux_user"`
 	Principal       string        `json:"principal"`
+	Privileged      bool          `json:"privileged"`
 	PublicKey       string        `json:"public_key"`
 	KeyFingerprint  string        `json:"key_fingerprint"`
 	Reason          string        `json:"reason"`
@@ -303,11 +304,18 @@ func (s *Store) CreateRequest(
 	fingerprint string,
 	reason string,
 	ttlSeconds int,
+	privileged bool,
 	requestTimeout time.Duration,
 ) (AccessRequest, error) {
 	id, err := randomHex(12)
 	if err != nil {
 		return AccessRequest{}, err
+	}
+	linuxUser := target.TargetLinuxUser
+	principal := target.Principal
+	if privileged {
+		linuxUser = "root"
+		principal = "llm-root@" + target.ServerID
 	}
 	now := time.Now().UTC()
 	req := AccessRequest{
@@ -315,8 +323,9 @@ func (s *Store) CreateRequest(
 		ServerID:        target.ServerID,
 		Host:            target.Host,
 		Port:            target.Port,
-		TargetLinuxUser: target.TargetLinuxUser,
-		Principal:       target.Principal,
+		TargetLinuxUser: linuxUser,
+		Principal:       principal,
+		Privileged:      privileged,
 		PublicKey:       publicKey,
 		KeyFingerprint:  fingerprint,
 		Reason:          reason,

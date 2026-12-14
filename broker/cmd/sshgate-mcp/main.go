@@ -205,6 +205,10 @@ func listTools() []map[string]any {
 						"type":        "integer",
 						"description": "Requested certificate validity in seconds (default 300).",
 					},
+					"privileged": map[string]any{
+						"type":        "boolean",
+						"description": "Set true only when root/sudo privilege (llm-root@server) is strictly required; triggers a red warning on the human approver device.",
+					},
 				},
 				"required": []string{"server_id", "command", "reason"},
 			},
@@ -226,11 +230,12 @@ func callTool(name string, rawArgs json.RawMessage, cfg *mcpConfig) (string, boo
 			Command    string `json:"command"`
 			Reason     string `json:"reason"`
 			TTLSeconds int    `json:"ttl_seconds"`
+			Privileged bool   `json:"privileged"`
 		}
 		if err := json.Unmarshal(rawArgs, &args); err != nil {
 			return fmt.Sprintf("invalid arguments: %v", err), true
 		}
-		out, err := doExec(cfg, args.ServerID, args.Command, args.Reason, args.TTLSeconds)
+		out, err := doExec(cfg, args.ServerID, args.Command, args.Reason, args.TTLSeconds, args.Privileged)
 		if err != nil {
 			return err.Error(), true
 		}
@@ -258,7 +263,7 @@ func doListTargets(cfg *mcpConfig) (string, error) {
 	return strings.TrimSpace(string(body)), nil
 }
 
-func doExec(cfg *mcpConfig, serverID, command, reason string, ttl int) (string, error) {
+func doExec(cfg *mcpConfig, serverID, command, reason string, ttl int, privileged bool) (string, error) {
 	if strings.TrimSpace(serverID) == "" || strings.TrimSpace(command) == "" || strings.TrimSpace(reason) == "" {
 		return "", errors.New("server_id, command, and reason are required")
 	}
@@ -296,6 +301,7 @@ func doExec(cfg *mcpConfig, serverID, command, reason string, ttl int) (string, 
 		"public_key":  pubAuthorized,
 		"reason":      reason,
 		"ttl_seconds": ttl,
+		"privileged":  privileged,
 	})
 	httpReq, err := http.NewRequest(http.MethodPost, cfg.brokerURL+"/api/v1/requests", bytes.NewReader(payload))
 	if err != nil {

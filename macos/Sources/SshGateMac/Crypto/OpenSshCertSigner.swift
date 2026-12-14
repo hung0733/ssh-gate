@@ -10,6 +10,7 @@ public enum OpenSshCertSigner {
         requestId: String,
         subjectAuthorizedKey: String,
         serverIdFromUi: String,
+        privileged: Bool,
         ttlSeconds: Int,
         biometricReason: String
     ) throws -> String {
@@ -47,7 +48,7 @@ public enum OpenSshCertSigner {
         let validAfter = nowSec >= 30 ? nowSec - 30 : 0
         let validBefore = nowSec + UInt64(max(ttlSeconds, 30))
         let keyId = "sshgate-\(requestId)"
-        let principal = "llm@\(serverIdFromUi)"
+        let principal = privileged ? "llm-root@\(serverIdFromUi)" : "llm@\(serverIdFromUi)"
 
         var principalsBuf = Data()
         SshWireWriter.writeString(&principalsBuf, principal)

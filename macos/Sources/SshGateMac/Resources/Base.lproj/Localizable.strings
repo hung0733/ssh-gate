@@ -32,4 +32,7 @@
 "btn_open_window" = "開啟獨立視窗";
 "btn_quit" = "結束 SSH Gate";
 "notif_title" = "SSH 存取請求：%@";
+"notif_title_privileged" = "⚠️ [ROOT] SSH 特權請求：%@";
 "notif_body" = "%@（有效 %d 秒）— %@";
+"badge_privileged" = "⚠️ 特權請求：ROOT / SUDO";
+"biometric_reason_privileged" = "⚠️ 驗證身分以簽發 ROOT 特權憑證（目標：%@）";

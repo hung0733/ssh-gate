@@ -285,6 +285,38 @@ func TestEndToEndWebSocketApprovalAndForgeryRejection(t *testing.T) {
 	if finalReq.Status != store.StatusApproved || finalReq.Certificate != validCert {
 		t.Fatalf("expected approved cert, got status=%s", finalReq.Status)
 	}
+
+	// 9. Privileged request sets target_linux_user=root, principal=llm-root@prod-1, clamps TTL<=300,
+	//    and rejects a normal llm@prod-1 certificate (403).
+	privBody, _ := json.Marshal(map[string]any{
+		"server_id":   "prod-1",
+		"public_key":  edLine,
+		"reason":      "Install nginx security update",
+		"ttl_seconds": 900,
+		"privileged":  true,
+	})
+	privReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/requests", bytes.NewReader(privBody))
+	privReq.Header.Set("Authorization", "Bearer "+cfg.LLMToken)
+	privResp, err := http.DefaultClient.Do(privReq)
+	if err != nil || privResp.StatusCode != http.StatusCreated {
+		t.Fatalf("create privileged request failed: %v", err)
+	}
+	var privCreated store.AccessRequest
+	_ = json.NewDecoder(privResp.Body).Decode(&privCreated)
+	privResp.Body.Close()
+	if !privCreated.Privileged || privCreated.TargetLinuxUser != "root" || privCreated.Principal != "llm-root@prod-1" || privCreated.TTLSeconds != 300 {
+		t.Fatalf("unexpected privileged request fields: %+v", privCreated)
+	}
+
+	wrongPrincipalCert := buildTestCert(t, caPriv, edLine, "llm@prod-1")
+	wrongBody, _ := json.Marshal(map[string]string{"certificate": wrongPrincipalCert})
+	wrongApprove, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/requests/"+privCreated.ID+"/approve", bytes.NewReader(wrongBody))
+	wrongApprove.Header.Set("Authorization", "Bearer "+cfg.ApproverToken)
+	wrongApproveResp, err := http.DefaultClient.Do(wrongApprove)
+	if err != nil || wrongApproveResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 when approving privileged request with normal principal, got %d", wrongApproveResp.StatusCode)
+	}
+	wrongApproveResp.Body.Close()
 }
 
 func buildTestCert(t *testing.T, caPriv *ecdsa.PrivateKey, subjAuthKey, principal string) string {

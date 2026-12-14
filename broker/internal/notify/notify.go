@@ -81,13 +81,17 @@ type NtfyNotifier struct {
 }
 
 func (n *NtfyNotifier) NotifyRequest(ctx context.Context, req store.AccessRequest) error {
+	prefix := ""
+	if req.Privileged {
+		prefix = "[ROOT] "
+	}
 	body := fmt.Sprintf("Target: %s (%s)\nTTL: %ds\nReason: %s",
 		req.ServerID, req.Principal, req.TTLSeconds, req.Reason)
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, n.url, strings.NewReader(body))
 	if err != nil {
 		return err
 	}
-	httpReq.Header.Set("Title", fmt.Sprintf("SSH Approval: %s", req.ServerID))
+	httpReq.Header.Set("Title", fmt.Sprintf("%sSSH Approval: %s", prefix, req.ServerID))
 	httpReq.Header.Set("Priority", "high")
 	httpReq.Header.Set("Tags", "key,lock")
 	httpReq.Header.Set("Click", fmt.Sprintf("%s/%s", n.deepLinkBase, req.ID))
@@ -114,9 +118,13 @@ type TelegramNotifier struct {
 
 func (t *TelegramNotifier) NotifyRequest(ctx context.Context, req store.AccessRequest) error {
 	endpoint := fmt.Sprintf("https://api.telegram.org/bot%s/sendMessage", t.botToken)
+	prefix := ""
+	if req.Privileged {
+		prefix = "[ROOT] "
+	}
 	text := fmt.Sprintf(
-		"SSH Access Request\nTarget: %s (%s)\nTTL: %ds\nReason: %s\nOpen App: %s/%s",
-		req.ServerID, req.Principal, req.TTLSeconds, req.Reason, t.deepLinkBase, req.ID,
+		"%sSSH Access Request\nTarget: %s (%s)\nTTL: %ds\nReason: %s\nOpen App: %s/%s",
+		prefix, req.ServerID, req.Principal, req.TTLSeconds, req.Reason, t.deepLinkBase, req.ID,
 	)
 	payload, err := json.Marshal(map[string]string{
 		"chat_id": t.chatID,
@@ -153,6 +161,7 @@ func (w *WebhookNotifier) NotifyRequest(ctx context.Context, req store.AccessReq
 		"request_id":  req.ID,
 		"server_id":   req.ServerID,
 		"principal":   req.Principal,
+		"privileged":  req.Privileged,
 		"ttl_seconds": req.TTLSeconds,
 		"reason":      req.Reason,
 		"deep_link":   fmt.Sprintf("%s/%s", w.deepLinkBase, req.ID),

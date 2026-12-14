@@ -47,6 +47,7 @@ class SshGateMessagingService : FirebaseMessagingService() {
         val requestId = data["request_id"] ?: return
         val serverId = data["server_id"] ?: "unknown"
         val principal = data["principal"] ?: ""
+        val privileged = data["privileged"] == "true"
         val ttlSeconds = data["ttl_seconds"]?.toIntOrNull() ?: 300
         val reason = data["reason"] ?: ""
 
@@ -71,9 +72,10 @@ class SshGateMessagingService : FirebaseMessagingService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val titleRes = if (privileged) R.string.notif_title_privileged else R.string.notif_title
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_lock_lock)
-            .setContentTitle(getString(R.string.notif_title, serverId))
+            .setContentTitle(getString(titleRes, serverId))
             .setContentText(getString(R.string.notif_body, principal, ttlSeconds, reason))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_ALARM)

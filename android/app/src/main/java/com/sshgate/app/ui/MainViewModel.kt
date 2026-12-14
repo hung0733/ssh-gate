@@ -130,8 +130,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     ) {
         viewModelScope.launch {
             val certResult = runCatching {
-                // Construct principal directly from the UI-verified serverId to prevent server tampering.
-                val safePrincipal = "llm@${request.serverId}"
+                // Construct principal directly from UI-verified serverId and privileged flag.
+                val safePrincipal = if (request.privileged) {
+                    "llm-root@${request.serverId}"
+                } else {
+                    "llm@${request.serverId}"
+                }
                 OpenSshCertSigner.signUserCertificate(
                     requestId = request.id,
                     subjectAuthorizedKey = request.publicKey,

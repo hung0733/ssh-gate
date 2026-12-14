@@ -21,9 +21,12 @@ func TestBuildSetupScript(t *testing.T) {
 		"/etc/ssh/auth_principals",
 		"TrustedUserCAKeys /etc/ssh/sshgate_user_ca.pub",
 		"AuthorizedPrincipalsFile /etc/ssh/auth_principals/%u",
+		"PermitRootLogin prohibit-password",
+		"ROOT_PRINCIPALS_FILE=",
 		"sshd -t",
 		"rollback",
 		"llm@prod-1",
+		"llm-root@prod-1",
 		"synosystemctl",
 	}
 	for _, s := range requiredSnippets {

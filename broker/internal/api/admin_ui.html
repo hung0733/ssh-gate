@@ -152,8 +152,8 @@
           <button id="syncAllCasBtn" type="button">一鍵同步全部 CA（經生物驗證）</button>
         </div>
         <div style="margin-bottom:10px;">
-          <label for="syncSudoPassword">一次性 Sudo 密碼（若伺服器 sudo 需要密碼時選填，用完即清）</label>
-          <input id="syncSudoPassword" type="password" autocomplete="off" placeholder="若為無密碼 sudo 可留空" style="max-width:340px;" />
+          <label for="syncSudoPassword">一次性 Sudo 密碼（若尚未設定特權憑證且 sudo 需要密碼時選填，用完即清）</label>
+          <input id="syncSudoPassword" type="password" autocomplete="off" placeholder="若使用特權憑證或無密碼 sudo 可留空" style="max-width:340px;" />
         </div>
         <div id="syncStatus" class="status"></div>
         <pre id="syncOutput" class="hidden"></pre>
@@ -312,7 +312,7 @@
         const res = await apiFetch("/api/v1/targets/sync-cas", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ server_ids: serverIds, sudo_password: sudoPw })
+          body: JSON.stringify({ server_ids: serverIds, sudo_password: sudoPw, use_privileged: sudoPw === "" })
         });
         const list = res.results || [];
         const allOk = list.length > 0 && list.every(item => item.status === "ok");

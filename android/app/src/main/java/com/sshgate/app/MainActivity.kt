@@ -146,8 +146,9 @@ class MainActivity : FragmentActivity() {
             }
         )
 
+        val titleRes = if (request.privileged) R.string.biometric_title_privileged else R.string.biometric_title
         val promptInfo = BiometricPrompt.PromptInfo.Builder()
-            .setTitle(getString(R.string.biometric_title))
+            .setTitle(getString(titleRes))
             .setSubtitle(
                 getString(
                     R.string.biometric_subtitle,
@@ -370,10 +371,29 @@ private fun RequestCard(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        border = if (isHighlighted) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
+        border = when {
+            request.privileged -> BorderStroke(2.dp, Color(0xFFB71C1C))
+            isHighlighted -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+            else -> null
+        },
         elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (request.privileged) {
+                Surface(
+                    color = Color(0xFFB71C1C),
+                    shape = MaterialTheme.shapes.extraSmall,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = stringResource(R.string.badge_privileged),
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+            }
             Text(
                 text = stringResource(R.string.label_server, request.serverId, request.host, request.port),
                 style = MaterialTheme.typography.titleSmall,

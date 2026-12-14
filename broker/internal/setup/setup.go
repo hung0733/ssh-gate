@@ -67,6 +67,11 @@ func PrincipalForServer(serverID string) string {
 	return "llm@" + serverID
 }
 
+// RootPrincipalForServer returns the privileged root/sudo principal bound to a specific server ID.
+func RootPrincipalForServer(serverID string) string {
+	return "llm-root@" + serverID
+}
+
 // BuildSetupScript generates an idempotent bash script that configures OpenSSH CA trust
 // and per-server principal isolation with automatic backup and sshd -t rollback.
 func BuildSetupScript(caPubKeys []string, targetLinuxUser, principal string) (string, error) {
@@ -92,6 +97,7 @@ func BuildSetupScript(caPubKeys []string, targetLinuxUser, principal string) (st
 		return "", errors.New("no valid CA public keys provided")
 	}
 
+	rootPrincipal := "llm-root@" + strings.TrimPrefix(principal, "llm@")
 	caBlock := strings.Join(sanitizedCAs, "\n")
 
 	script := fmt.Sprintf(`#!/usr/bin/env bash
@@ -99,12 +105,14 @@ set -euo pipefail
 
 TARGET_USER=%q
 PRINCIPAL=%q
+ROOT_PRINCIPAL=%q
 SSHD_CONFIG="/etc/ssh/sshd_config"
 SSHD_DROPIN_DIR="/etc/ssh/sshd_config.d"
 SSHD_DROPIN_FILE="${SSHD_DROPIN_DIR}/90-sshgate.conf"
 CA_FILE="/etc/ssh/sshgate_user_ca.pub"
 PRINCIPALS_DIR="/etc/ssh/auth_principals"
 PRINCIPALS_FILE="${PRINCIPALS_DIR}/${TARGET_USER}"
+ROOT_PRINCIPALS_FILE="${PRINCIPALS_DIR}/root"
 BACKUP_FILE="/etc/ssh/sshd_config.sshgate.bak.$(date +%%Y%%m%%d%%H%%M%%S)"
 USED_DROPIN=0
 
@@ -145,9 +153,16 @@ EOF_SSHGATE_PRINCIPAL
 chown root:root "${PRINCIPALS_FILE}"
 chmod 644 "${PRINCIPALS_FILE}"
 
+cat <<EOF_SSHGATE_ROOT_PRINCIPAL > "${ROOT_PRINCIPALS_FILE}"
+${ROOT_PRINCIPAL}
+EOF_SSHGATE_ROOT_PRINCIPAL
+chown root:root "${ROOT_PRINCIPALS_FILE}"
+chmod 644 "${ROOT_PRINCIPALS_FILE}"
+
 DIRECTIVES=$(cat <<'EOF_SSHGATE_CONF'
 TrustedUserCAKeys /etc/ssh/sshgate_user_ca.pub
 AuthorizedPrincipalsFile /etc/ssh/auth_principals/%%u
+PermitRootLogin prohibit-password
 EOF_SSHGATE_CONF
 )
 
@@ -188,8 +203,8 @@ if [ -f /var/run/sshd.pid ]; then
   kill -HUP "$(cat /var/run/sshd.pid)" 2>/dev/null || true
 fi
 
-echo "SSHGATE_SETUP_OK principal=${PRINCIPAL} user=${TARGET_USER}"
-`, targetLinuxUser, principal, caBlock)
+echo "SSHGATE_SETUP_OK principal=${PRINCIPAL} root_principal=${ROOT_PRINCIPAL} user=${TARGET_USER}"
+`, targetLinuxUser, principal, rootPrincipal, caBlock)
 
 	return script, nil
 }

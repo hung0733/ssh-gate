@@ -155,8 +155,9 @@ func (s *Server) handleDownloadBinary(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleSyncCAs(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		ServerIDs    []string `json:"server_ids"`
-		SudoPassword string   `json:"sudo_password"`
+		ServerIDs     []string `json:"server_ids"`
+		SudoPassword  string   `json:"sudo_password"`
+		UsePrivileged bool     `json:"use_privileged"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024)).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON payload")
@@ -230,12 +231,14 @@ func (s *Server) handleSyncCAs(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 
+			usePriv := body.UsePrivileged || (body.SudoPassword == "" && t.TargetLinuxUser != "root")
 			accessReq, err := s.store.CreateRequest(
 				t,
 				pubAuthorized,
 				fp,
 				"Sync registered CA keys to /etc/ssh/sshgate_user_ca.pub",
 				180,
+				usePriv,
 				s.cfg.RequestTimeout,
 			)
 			if err != nil {
@@ -289,7 +292,7 @@ func (s *Server) handleSyncCAs(w http.ResponseWriter, r *http.Request) {
 				execCtx,
 				t.Host,
 				t.Port,
-				t.TargetLinuxUser,
+				finalReq.TargetLinuxUser,
 				priv,
 				finalReq.Certificate,
 				body.SudoPassword,
@@ -360,6 +363,7 @@ func (s *Server) handleCreateRequest(w http.ResponseWriter, r *http.Request) {
 		PublicKey  string `json:"public_key"`
 		Reason     string `json:"reason"`
 		TTLSeconds int    `json:"ttl_seconds"`
+		Privileged bool   `json:"privileged"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024)).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON payload")
@@ -385,14 +389,27 @@ func (s *Server) handleCreateRequest(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ttl := body.TTLSeconds
-	if ttl <= 0 {
-		ttl = int(s.cfg.DefaultTTL.Seconds())
-	}
-	if maxTTL := int(s.cfg.MaxTTL.Seconds()); ttl > maxTTL {
-		ttl = maxTTL
+	if body.Privileged {
+		if ttl <= 0 {
+			ttl = 120
+		}
+		privMax := 300
+		if cfgMax := int(s.cfg.MaxTTL.Seconds()); cfgMax < privMax {
+			privMax = cfgMax
+		}
+		if ttl > privMax {
+			ttl = privMax
+		}
+	} else {
+		if ttl <= 0 {
+			ttl = int(s.cfg.DefaultTTL.Seconds())
+		}
+		if maxTTL := int(s.cfg.MaxTTL.Seconds()); ttl > maxTTL {
+			ttl = maxTTL
+		}
 	}
 
-	req, err := s.store.CreateRequest(target, strings.TrimSpace(body.PublicKey), fp, reason, ttl, s.cfg.RequestTimeout)
+	req, err := s.store.CreateRequest(target, strings.TrimSpace(body.PublicKey), fp, reason, ttl, body.Privileged, s.cfg.RequestTimeout)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create request")
 		return

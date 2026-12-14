@@ -55,6 +55,7 @@ func runRequest(args []string) error {
 	serverID := fs.String("server", "", "Target server_id")
 	reason := fs.String("reason", "", "Reason for SSH access")
 	ttl := fs.Int("ttl", 300, "Requested TTL in seconds")
+	privileged := fs.Bool("privileged", false, "Request privileged root/sudo access (llm-root@server)")
 	execCmd := fs.String("exec", "", "Optional command to execute over SSH")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -97,6 +98,7 @@ func runRequest(args []string) error {
 		"public_key":  pubAuthorized,
 		"reason":      *reason,
 		"ttl_seconds": *ttl,
+		"privileged":  *privileged,
 	})
 	httpReq, err := http.NewRequest(http.MethodPost, base+"/api/v1/requests", bytes.NewReader(reqPayload))
 	if err != nil {

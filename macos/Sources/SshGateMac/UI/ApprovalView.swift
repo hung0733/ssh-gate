@@ -169,6 +169,16 @@ public struct ApprovalView: View {
         let isHighlighted = req.id == viewModel.highlightedRequestId
 
         return VStack(alignment: .leading, spacing: 5) {
+            if req.privileged {
+                Text(L("badge_privileged"))
+                    .font(.caption.weight(.bold))
+                    .foregroundColor(.white)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color.red)
+                    .cornerRadius(4)
+            }
             Text(String(format: L("label_server"), req.serverId, req.host, req.port))
                 .font(.subheadline.weight(.bold))
             Text(String(format: L("label_principal"), req.principal))
@@ -194,7 +204,7 @@ public struct ApprovalView: View {
                     viewModel.approveRequest(req)
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(.green)
+                .tint(req.privileged ? .red : .green)
                 .controlSize(.small)
             }
             .padding(.top, 4)
@@ -203,7 +213,10 @@ public struct ApprovalView: View {
         .background(Color(nsColor: .controlBackgroundColor))
         .overlay(
             RoundedRectangle(cornerRadius: 8)
-                .stroke(isHighlighted ? Color.accentColor : Color.gray.opacity(0.2), lineWidth: isHighlighted ? 2 : 1)
+                .stroke(
+                    req.privileged ? Color.red : (isHighlighted ? Color.accentColor : Color.gray.opacity(0.2)),
+                    lineWidth: (req.privileged || isHighlighted) ? 2 : 1
+                )
         )
         .cornerRadius(8)
     }

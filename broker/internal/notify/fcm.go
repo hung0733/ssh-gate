@@ -139,6 +139,7 @@ func (f *FCMNotifier) sendToDevice(
 				"request_id":  req.ID,
 				"server_id":   req.ServerID,
 				"principal":   req.Principal,
+				"privileged":  strconv.FormatBool(req.Privileged),
 				"ttl_seconds": strconv.Itoa(req.TTLSeconds),
 				"reason":      req.Reason,
 			},

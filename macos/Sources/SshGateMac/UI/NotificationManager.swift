@@ -20,7 +20,8 @@ public final class NotificationManager: NSObject, UNUserNotificationCenterDelega
 
     public func postRequestNotification(_ req: AccessRequest) {
         let content = UNMutableNotificationContent()
-        let titleFmt = NSLocalizedString("notif_title", bundle: .module, comment: "")
+        let titleKey = req.privileged ? "notif_title_privileged" : "notif_title"
+        let titleFmt = NSLocalizedString(titleKey, bundle: .module, comment: "")
         let bodyFmt = NSLocalizedString("notif_body", bundle: .module, comment: "")
         content.title = String(format: titleFmt, req.serverId)
         content.body = String(format: bodyFmt, req.principal, req.ttlSeconds, req.reason)

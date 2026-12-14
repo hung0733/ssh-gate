@@ -92,7 +92,8 @@ public final class AppViewModel: ObservableObject {
     }
 
     public func approveRequest(_ req: AccessRequest) {
-        let reasonFmt = NSLocalizedString("biometric_reason", bundle: .module, comment: "")
+        let reasonKey = req.privileged ? "biometric_reason_privileged" : "biometric_reason"
+        let reasonFmt = NSLocalizedString(reasonKey, bundle: .module, comment: "")
         let reason = String(format: reasonFmt, req.serverId)
 
         Task.detached(priority: .userInitiated) { [weak self] in
@@ -101,6 +102,7 @@ public final class AppViewModel: ObservableObject {
                     requestId: req.id,
                     subjectAuthorizedKey: req.publicKey,
                     serverIdFromUi: req.serverId,
+                    privileged: req.privileged,
                     ttlSeconds: req.ttlSeconds,
                     biometricReason: reason
                 )
