@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/subtle"
 	_ "embed"
 	"encoding/json"
@@ -16,6 +18,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"golang.org/x/crypto/ssh"
 
 	"ssh-gate/broker/internal/config"
 	"ssh-gate/broker/internal/crypto"
@@ -100,6 +103,7 @@ func (s *Server) AdminHandler() http.Handler {
 	mux.HandleFunc("GET /", s.handleAdminUI)
 	mux.HandleFunc("GET /api/v1/admin/overview", s.requireToken(s.cfg.AdminToken, s.handleAdminOverview))
 	mux.HandleFunc("POST /api/v1/targets/setup", s.requireToken(s.cfg.AdminToken, s.handleSetupTarget))
+	mux.HandleFunc("POST /api/v1/targets/sync-cas", s.requireToken(s.cfg.AdminToken, s.handleSyncCAs))
 	mux.HandleFunc("GET /api/v1/targets/{server_id}/bootstrap.sh", s.requireToken(s.cfg.AdminToken, s.handleBootstrapScript))
 	mux.HandleFunc("DELETE /api/v1/targets/{server_id}", s.requireToken(s.cfg.AdminToken, s.handleDeleteTarget))
 	mux.HandleFunc("DELETE /api/v1/cas/{id}", s.requireToken(s.cfg.AdminToken, s.handleDeleteCA))
@@ -147,6 +151,164 @@ func (s *Server) handleDownloadBinary(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", "attachment; filename=\"sshgate-mcp\"")
 	http.ServeFile(w, r, fullPath)
+}
+
+func (s *Server) handleSyncCAs(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ServerIDs    []string `json:"server_ids"`
+		SudoPassword string   `json:"sudo_password"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024)).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON payload")
+		return
+	}
+
+	cas := s.store.ListCAs()
+	if len(cas) == 0 {
+		writeError(w, http.StatusPreconditionFailed, "no CA public keys registered")
+		return
+	}
+	caPubs := make([]string, 0, len(cas))
+	for _, ca := range cas {
+		caPubs = append(caPubs, ca.PublicKey)
+	}
+
+	var targets []store.TargetEntry
+	if len(body.ServerIDs) == 0 {
+		targets = s.store.ListTargets()
+	} else {
+		for _, id := range body.ServerIDs {
+			t, ok := s.store.GetTarget(strings.TrimSpace(id))
+			if !ok {
+				writeError(w, http.StatusNotFound, "unknown server_id: "+id)
+				return
+			}
+			targets = append(targets, t)
+		}
+	}
+	if len(targets) == 0 {
+		writeError(w, http.StatusPreconditionFailed, "no target servers registered")
+		return
+	}
+
+	type syncResult struct {
+		ServerID  string `json:"server_id"`
+		RequestID string `json:"request_id,omitempty"`
+		Status    string `json:"status"`
+		Output    string `json:"output,omitempty"`
+		Error     string `json:"error,omitempty"`
+	}
+
+	results := make([]syncResult, len(targets))
+	var wg sync.WaitGroup
+	for i, target := range targets {
+		wg.Add(1)
+		go func(idx int, t store.TargetEntry) {
+			defer wg.Done()
+			res := syncResult{ServerID: t.ServerID}
+
+			pub, priv, err := ed25519.GenerateKey(rand.Reader)
+			if err != nil {
+				res.Status = "error"
+				res.Error = err.Error()
+				results[idx] = res
+				return
+			}
+			sshPub, err := ssh.NewPublicKey(pub)
+			if err != nil {
+				res.Status = "error"
+				res.Error = err.Error()
+				results[idx] = res
+				return
+			}
+			pubAuthorized := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(sshPub)))
+			_, fp, err := crypto.ValidatePublicKey(pubAuthorized)
+			if err != nil {
+				res.Status = "error"
+				res.Error = err.Error()
+				results[idx] = res
+				return
+			}
+
+			accessReq, err := s.store.CreateRequest(
+				t,
+				pubAuthorized,
+				fp,
+				"Sync registered CA keys to /etc/ssh/sshgate_user_ca.pub",
+				180,
+				s.cfg.RequestTimeout,
+			)
+			if err != nil {
+				res.Status = "error"
+				res.Error = err.Error()
+				results[idx] = res
+				return
+			}
+			res.RequestID = accessReq.ID
+
+			s.broadcastWS(wsEnvelope{Type: "new_request", Request: &accessReq})
+			go func(ar store.AccessRequest) {
+				nCtx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+				defer cancel()
+				if err := s.notifier.NotifyRequest(nCtx, ar); err != nil {
+					log.Printf("notify error for %s: %v", ar.ID, err)
+				}
+			}(accessReq)
+
+			ch, cancelWait := s.store.SubscribeRequest(accessReq.ID)
+			defer cancelWait()
+
+			waitTimer := time.NewTimer(s.cfg.RequestTimeout + 5*time.Second)
+			defer waitTimer.Stop()
+
+			var finalReq store.AccessRequest
+			select {
+			case finalReq = <-ch:
+			case <-waitTimer.C:
+				res.Status = "expired"
+				res.Error = "approval timed out"
+				results[idx] = res
+				return
+			case <-r.Context().Done():
+				res.Status = "error"
+				res.Error = "request cancelled"
+				results[idx] = res
+				return
+			}
+
+			if finalReq.Status != store.StatusApproved || finalReq.Certificate == "" {
+				res.Status = string(finalReq.Status)
+				res.Error = "request was " + string(finalReq.Status)
+				results[idx] = res
+				return
+			}
+
+			execCtx, execCancel := context.WithTimeout(r.Context(), 30*time.Second)
+			defer execCancel()
+			out, err := setup.ExecuteCertCASync(
+				execCtx,
+				t.Host,
+				t.Port,
+				t.TargetLinuxUser,
+				priv,
+				finalReq.Certificate,
+				body.SudoPassword,
+				caPubs,
+			)
+			if err != nil {
+				res.Status = "error"
+				res.Error = err.Error()
+				results[idx] = res
+				return
+			}
+			res.Status = "ok"
+			res.Output = out
+			results[idx] = res
+		}(i, target)
+	}
+	wg.Wait()
+
+	writeJSON(w, http.StatusOK, map[string]any{"results": results})
 }
 
 // BroadcastExpired notifies connected approver WebSockets when a request expires.

@@ -128,6 +128,28 @@ func TestAdminHandlerIsolation(t *testing.T) {
 	if authResp.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 with ADMIN_TOKEN, got %d", authResp.StatusCode)
 	}
+
+	// Sync CAs requires ADMIN_TOKEN and returns 412 when no CAs are registered.
+	unauthSync, err := http.Post(adminTS.URL+"/api/v1/targets/sync-cas", "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatalf("sync-cas unauth: %v", err)
+	}
+	unauthSync.Body.Close()
+	if unauthSync.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without token on sync-cas, got %d", unauthSync.StatusCode)
+	}
+
+	syncReq, _ := http.NewRequest(http.MethodPost, adminTS.URL+"/api/v1/targets/sync-cas", strings.NewReader(`{}`))
+	syncReq.Header.Set("Authorization", "Bearer "+cfg.AdminToken)
+	syncReq.Header.Set("Content-Type", "application/json")
+	syncResp, err := http.DefaultClient.Do(syncReq)
+	if err != nil {
+		t.Fatalf("sync-cas auth: %v", err)
+	}
+	syncResp.Body.Close()
+	if syncResp.StatusCode != http.StatusPreconditionFailed {
+		t.Fatalf("expected 412 when no CAs registered, got %d", syncResp.StatusCode)
+	}
 }
 
 func TestEndToEndWebSocketApprovalAndForgeryRejection(t *testing.T) {

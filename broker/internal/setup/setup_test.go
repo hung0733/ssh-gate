@@ -57,3 +57,24 @@ func TestZeroBytes(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildSyncCAsScript(t *testing.T) {
+	script, err := BuildSyncCAsScript([]string{
+		"ecdsa-sha2-nistp256 AAAAtest1 android",
+		"ecdsa-sha2-nistp256 AAAAtest2 macos",
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	for _, want := range []string{
+		"/etc/ssh/sshgate_user_ca.pub",
+		"AAAAtest1",
+		"AAAAtest2",
+		"sshd -t",
+		"SSHGATE_CA_SYNC_OK count=2",
+	} {
+		if !strings.Contains(script, want) {
+			t.Fatalf("sync script missing %q", want)
+		}
+	}
+}

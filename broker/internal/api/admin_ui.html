@@ -147,7 +147,16 @@
       </div>
 
       <div class="card" style="margin-bottom:16px;">
-        <h2>已設定目標伺服器</h2>
+        <div class="row" style="justify-content:space-between; margin-bottom:8px;">
+          <h2 style="margin:0;">已設定目標伺服器</h2>
+          <button id="syncAllCasBtn" type="button">一鍵同步全部 CA（經生物驗證）</button>
+        </div>
+        <div style="margin-bottom:10px;">
+          <label for="syncSudoPassword">一次性 Sudo 密碼（若伺服器 sudo 需要密碼時選填，用完即清）</label>
+          <input id="syncSudoPassword" type="password" autocomplete="off" placeholder="若為無密碼 sudo 可留空" style="max-width:340px;" />
+        </div>
+        <div id="syncStatus" class="status"></div>
+        <pre id="syncOutput" class="hidden"></pre>
         <table>
           <thead>
             <tr>
@@ -287,6 +296,41 @@
     const scriptViewer = document.getElementById("scriptViewer");
     const scriptContent = document.getElementById("scriptContent");
     const closeScriptBtn = document.getElementById("closeScriptBtn");
+    const syncAllCasBtn = document.getElementById("syncAllCasBtn");
+    const syncSudoPasswordInput = document.getElementById("syncSudoPassword");
+    const syncStatus = document.getElementById("syncStatus");
+    const syncOutput = document.getElementById("syncOutput");
+
+    async function triggerCaSync(serverIds) {
+      const sudoPw = syncSudoPasswordInput.value;
+      syncSudoPasswordInput.value = "";
+      syncAllCasBtn.disabled = true;
+      syncStatus.textContent = "已發送臨時憑證請求，請於已信任的手機或 Mac 進行生物驗證批准…";
+      syncStatus.className = "status";
+      syncOutput.classList.add("hidden");
+      try {
+        const res = await apiFetch("/api/v1/targets/sync-cas", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ server_ids: serverIds, sudo_password: sudoPw })
+        });
+        const list = res.results || [];
+        const allOk = list.length > 0 && list.every(item => item.status === "ok");
+        syncStatus.textContent = allOk ? "全部目標伺服器已同步最新 CA 金鑰。" : "同步完成（部分伺服器失敗或未批准，請查看下方結果）。";
+        syncStatus.className = "status " + (allOk ? "ok" : "err");
+        syncOutput.textContent = list.map(item =>
+          `${item.server_id}: [${item.status}] ${item.output || item.error || ""}`
+        ).join("\n");
+        syncOutput.classList.remove("hidden");
+      } catch (err) {
+        syncStatus.textContent = "同步失敗：" + err.message;
+        syncStatus.className = "status err";
+      } finally {
+        syncAllCasBtn.disabled = false;
+      }
+    }
+
+    syncAllCasBtn.addEventListener("click", () => triggerCaSync([]));
     const mcpModeSel = document.getElementById("mcpMode");
     const includeLlmTokenChk = document.getElementById("includeLlmToken");
     const mcpGuideContent = document.getElementById("mcpGuideContent");
@@ -442,10 +486,12 @@ printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}\\n{"jsonrpc":
           <td><code>${escapeHtml(t.target_linux_user)}</code></td>
           <td><code>${escapeHtml(t.principal)}</code></td>
           <td class="row">
+            <button type="button" data-sync-ca="${escapeHtml(t.server_id)}">同步 CA</button>
             <button type="button" class="secondary" data-view-script="${escapeHtml(t.server_id)}">檢視腳本</button>
             <button type="button" class="danger" data-del-target="${escapeHtml(t.server_id)}">移除</button>
           </td>
         `;
+        tr.querySelector("[data-sync-ca]").addEventListener("click", () => triggerCaSync([t.server_id]));
         tr.querySelector("[data-view-script]").addEventListener("click", async () => {
           try {
             const script = await apiFetch("/api/v1/targets/" + encodeURIComponent(t.server_id) + "/bootstrap.sh");

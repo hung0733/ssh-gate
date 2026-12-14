@@ -3,6 +3,7 @@ package setup
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"net"
@@ -334,4 +335,163 @@ func zeroBytes(b []byte) {
 	for i := range b {
 		b[i] = 0
 	}
+}
+
+// BuildSyncCAsScript generates an idempotent bash script that updates /etc/ssh/sshgate_user_ca.pub
+// with all registered CA public keys, validates with sshd -t (reverting on failure), and reloads sshd.
+func BuildSyncCAsScript(caPubKeys []string) (string, error) {
+	var sanitized []string
+	for _, k := range caPubKeys {
+		trimmed := strings.TrimSpace(k)
+		if trimmed == "" || strings.ContainsAny(trimmed, "\r\n") {
+			continue
+		}
+		sanitized = append(sanitized, trimmed)
+	}
+	if len(sanitized) == 0 {
+		return "", errors.New("at least one valid CA public key is required")
+	}
+
+	caBlock := strings.Join(sanitized, "\n")
+	script := fmt.Sprintf(`#!/usr/bin/env bash
+set -euo pipefail
+
+CA_FILE="/etc/ssh/sshgate_user_ca.pub"
+BACKUP_FILE="/etc/ssh/sshgate_user_ca.pub.bak.$(date +%%Y%%m%%d%%H%%M%%S)"
+
+if [ "$(id -u)" -ne 0 ]; then
+  echo "ERROR: script must run as root" >&2
+  exit 1
+fi
+
+if [ -f "${CA_FILE}" ]; then
+  cp -p "${CA_FILE}" "${BACKUP_FILE}"
+fi
+
+rollback() {
+  if [ -f "${BACKUP_FILE}" ]; then
+    cp -p "${BACKUP_FILE}" "${CA_FILE}"
+  fi
+}
+
+cat <<'EOF_SSHGATE_CA' > "${CA_FILE}"
+%s
+EOF_SSHGATE_CA
+chown root:root "${CA_FILE}"
+chmod 644 "${CA_FILE}"
+
+if ! sshd -t; then
+  rollback
+  echo "ERROR: sshd -t validation failed; CA file reverted" >&2
+  exit 1
+fi
+
+if command -v systemctl >/dev/null 2>&1; then
+  systemctl reload sshd 2>/dev/null || systemctl reload ssh 2>/dev/null || service ssh reload 2>/dev/null || service sshd reload 2>/dev/null || true
+elif command -v synosystemctl >/dev/null 2>&1; then
+  synosystemctl reload sshd 2>/dev/null || synosystemctl restart sshd 2>/dev/null || true
+else
+  service ssh reload 2>/dev/null || service sshd reload 2>/dev/null || true
+fi
+
+if [ -f /var/run/sshd.pid ]; then
+  kill -HUP "$(cat /var/run/sshd.pid)" 2>/dev/null || true
+fi
+
+echo "SSHGATE_CA_SYNC_OK count=%d"
+`, caBlock, len(sanitized))
+
+	return script, nil
+}
+
+// ExecuteCertCASync connects to a target server using a human-approved ephemeral SSH certificate
+// and updates /etc/ssh/sshgate_user_ca.pub without storing any persistent credentials.
+func ExecuteCertCASync(
+	ctx context.Context,
+	host string,
+	port int,
+	linuxUser string,
+	ephemeralPriv ed25519.PrivateKey,
+	certAuthorized string,
+	sudoPassword string,
+	caPubKeys []string,
+) (string, error) {
+	sudoBytes := []byte(sudoPassword)
+	defer zeroBytes(sudoBytes)
+
+	script, err := BuildSyncCAsScript(caPubKeys)
+	if err != nil {
+		return "", err
+	}
+
+	parsedKey, _, _, _, err := ssh.ParseAuthorizedKey([]byte(strings.TrimSpace(certAuthorized)))
+	if err != nil {
+		return "", fmt.Errorf("parse certificate: %w", err)
+	}
+	cert, ok := parsedKey.(*ssh.Certificate)
+	if !ok {
+		return "", errors.New("provided key is not an OpenSSH certificate")
+	}
+
+	baseSigner, err := ssh.NewSignerFromKey(ephemeralPriv)
+	if err != nil {
+		return "", fmt.Errorf("create signer: %w", err)
+	}
+	certSigner, err := ssh.NewCertSigner(cert, baseSigner)
+	if err != nil {
+		return "", fmt.Errorf("create cert signer: %w", err)
+	}
+
+	sshCfg := &ssh.ClientConfig{
+		User:            linuxUser,
+		Auth:            []ssh.AuthMethod{ssh.PublicKeys(certSigner)},
+		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
+		Timeout:         15 * time.Second,
+	}
+
+	addr := net.JoinHostPort(host, fmt.Sprintf("%d", port))
+	dialer := net.Dialer{Timeout: 15 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return "", fmt.Errorf("ssh tcp dial failed: %w", err)
+	}
+	c, chans, reqs, err := ssh.NewClientConn(conn, addr, sshCfg)
+	if err != nil {
+		_ = conn.Close()
+		return "", fmt.Errorf("ssh cert auth failed: %w", err)
+	}
+	client := ssh.NewClient(c, chans, reqs)
+	defer client.Close()
+
+	session, err := client.NewSession()
+	if err != nil {
+		return "", fmt.Errorf("create ssh session: %w", err)
+	}
+	defer session.Close()
+
+	var stdinBuf bytes.Buffer
+	var cmd string
+	if linuxUser == "root" {
+		cmd = "bash -s"
+		stdinBuf.WriteString(script)
+	} else if len(sudoBytes) > 0 {
+		stdinBuf.Write(sudoBytes)
+		stdinBuf.WriteByte('\n')
+		stdinBuf.WriteString(script)
+		cmd = "sudo -S -p '' bash -s"
+	} else {
+		stdinBuf.WriteString(script)
+		cmd = "sudo -n bash -s"
+	}
+	defer zeroBytes(stdinBuf.Bytes())
+
+	session.Stdin = &stdinBuf
+	var outBuf, errBuf bytes.Buffer
+	session.Stdout = &outBuf
+	session.Stderr = &errBuf
+
+	if err := session.Run(cmd); err != nil {
+		return "", fmt.Errorf("remote CA sync failed: %w (stderr: %s)", err, strings.TrimSpace(errBuf.String()))
+	}
+	return strings.TrimSpace(outBuf.String()), nil
 }
