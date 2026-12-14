@@ -1,0 +1,558 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SSH Gate 內部管理介面</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f6f7f9;
+      --card: #ffffff;
+      --text: #111827;
+      --muted: #6b7280;
+      --border: #e5e7eb;
+      --primary: #1d4ed8;
+      --danger: #b91c1c;
+      --ok: #15803d;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f172a;
+        --card: #1e293b;
+        --text: #f1f5f9;
+        --muted: #94a3b8;
+        --border: #334155;
+        --primary: #3b82f6;
+        --danger: #ef4444;
+        --ok: #22c55e;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .container {
+      max-width: 960px;
+      margin: 24px auto;
+      padding: 0 16px;
+      display: grid;
+      gap: 16px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+    }
+    h1, h2 { margin: 0 0 12px; }
+    h1 { font-size: 1.35rem; }
+    h2 { font-size: 1.1rem; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+    }
+    label { display: block; font-size: 0.85rem; color: var(--muted); margin-bottom: 4px; }
+    input, select, textarea {
+      width: 100%;
+      padding: 8px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--text);
+      font-size: 0.92rem;
+    }
+    textarea { font-family: monospace; min-height: 90px; }
+    button {
+      padding: 8px 14px;
+      border: none;
+      border-radius: 6px;
+      background: var(--primary);
+      color: #fff;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.secondary {
+      background: transparent;
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    button.danger { background: var(--danger); }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+    th, td {
+      text-align: left;
+      padding: 8px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    code, pre {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.84rem;
+    }
+    pre {
+      background: rgba(127,127,127,0.12);
+      padding: 10px;
+      border-radius: 6px;
+      overflow-x: auto;
+      white-space: pre-wrap;
+      word-break: break-all;
+    }
+    .status { font-size: 0.9rem; margin-top: 8px; }
+    .status.ok { color: var(--ok); }
+    .status.err { color: var(--danger); }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="card">
+      <h1>SSH Gate 內部管理介面</h1>
+      <div class="row">
+        <div style="flex:1; min-width:260px;">
+          <label for="adminToken">管理員權杖 (Admin Token)</label>
+          <input id="adminToken" type="password" placeholder="請輸入 ADMIN_TOKEN" />
+        </div>
+        <div style="align-self:flex-end;" class="row">
+          <button id="loginBtn" type="button">連線並載入</button>
+          <button id="logoutBtn" type="button" class="secondary hidden">登出</button>
+        </div>
+      </div>
+      <div id="authStatus" class="status"></div>
+    </div>
+
+    <div id="mainPanel" class="hidden">
+      <div class="card" style="margin-bottom:16px;">
+        <div class="row" style="justify-content:space-between;">
+          <h2>已註冊裝置 CA 金鑰</h2>
+          <button id="refreshBtn" type="button" class="secondary">重新整理</button>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>標籤</th>
+              <th>指紋 (SHA256)</th>
+              <th>建立時間</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody id="caTableBody"></tbody>
+        </table>
+      </div>
+
+      <div class="card" style="margin-bottom:16px;">
+        <h2>已設定目標伺服器</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>Server ID</th>
+              <th>位址</th>
+              <th>目標 Linux 帳號</th>
+              <th>Principal</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody id="targetTableBody"></tbody>
+        </table>
+        <div id="scriptViewer" class="hidden" style="margin-top:12px;">
+          <div class="row" style="justify-content:space-between; margin-bottom:6px;">
+            <strong>安裝腳本預覽</strong>
+            <button id="closeScriptBtn" type="button" class="secondary">關閉</button>
+          </div>
+          <pre id="scriptContent"></pre>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>新增並自動設定目標伺服器</h2>
+        <form id="setupForm">
+          <div class="grid">
+            <div>
+              <label for="serverId">Server ID（僅限英數、點、底線、連字號）</label>
+              <input id="serverId" required placeholder="例如：prod-web-1" />
+            </div>
+            <div>
+              <label for="host">主機位址 (Host / IP)</label>
+              <input id="host" required placeholder="例如：192.168.1.50" />
+            </div>
+            <div>
+              <label for="port">SSH 連接埠</label>
+              <input id="port" type="number" value="22" min="1" max="65535" required />
+            </div>
+            <div>
+              <label for="sshUser">一次性 SSH 登入帳號</label>
+              <input id="sshUser" value="root" required />
+            </div>
+            <div>
+              <label for="targetLinuxUser">LLM 目標 Linux 帳號</label>
+              <input id="targetLinuxUser" value="ubuntu" required />
+            </div>
+            <div>
+              <label for="authType">驗證方式</label>
+              <select id="authType">
+                <option value="password">一次性密碼</option>
+                <option value="private_key">臨時私鑰</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="passwordGroup" class="grid" style="margin-top:12px;">
+            <div>
+              <label for="sshPassword">一次性 SSH 密碼（用完即清，不會儲存）</label>
+              <input id="sshPassword" type="password" autocomplete="off" />
+            </div>
+          </div>
+
+          <div id="keyGroup" class="hidden" style="margin-top:12px;">
+            <label for="privateKey">臨時 SSH 私鑰（PEM / OpenSSH 格式，用完即清）</label>
+            <textarea id="privateKey" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea>
+            <div style="margin-top:8px;">
+              <label for="passphrase">私鑰密碼（如有）</label>
+              <input id="passphrase" type="password" autocomplete="off" />
+            </div>
+          </div>
+
+          <div class="grid" style="margin-top:12px;">
+            <div>
+              <label for="sudoPassword">Sudo 密碼（非 root 帳號時選填）</label>
+              <input id="sudoPassword" type="password" autocomplete="off" />
+            </div>
+            <div>
+              <label for="hostFp">主機指紋 (Host Key Fingerprint，選填)</label>
+              <input id="hostFp" placeholder="SHA256:..." />
+            </div>
+          </div>
+
+          <div class="row" style="margin-top:12px;">
+            <label style="display:flex; align-items:center; gap:6px; margin:0; color:var(--text);">
+              <input id="tofu" type="checkbox" style="width:auto;" checked />
+              首次連線信任主機指紋 (Trust On First Use)
+            </label>
+          </div>
+
+          <div class="row" style="margin-top:14px;">
+            <button id="submitSetupBtn" type="submit">執行遠端自動設定</button>
+          </div>
+          <div id="setupStatus" class="status"></div>
+          <pre id="setupOutput" class="hidden"></pre>
+        </form>
+      </div>
+
+      <div class="card" style="margin-top:16px;">
+        <div class="row" style="justify-content:space-between;">
+          <h2>LLM MCP 安裝指引</h2>
+          <div class="row">
+            <select id="mcpMode" style="width:auto;">
+              <option value="remote">遠端 / 公網（https://sb.niord.app）</option>
+              <option value="lan">內網（http://192.168.1.251:8480）</option>
+            </select>
+            <label style="display:flex; align-items:center; gap:6px; margin:0; color:var(--text);">
+              <input id="includeLlmToken" type="checkbox" style="width:auto;" />
+              帶入實際 LLM_TOKEN
+            </label>
+            <button id="copyMcpGuideBtn" type="button">複製給 LLM</button>
+          </div>
+        </div>
+        <p style="font-size:0.88rem; color:var(--muted); margin:0 0 10px;">
+          適用於任何 Linux / macOS 機器。複製以下指示傳送給您的 LLM / Coding Agent，它會自動偵測系統架構並從 Broker 下載執行檔完成接駁（不含任何本機寫死路徑）。
+        </p>
+        <pre id="mcpGuideContent"></pre>
+        <div id="mcpCopyStatus" class="status"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const tokenInput = document.getElementById("adminToken");
+    const loginBtn = document.getElementById("loginBtn");
+    const logoutBtn = document.getElementById("logoutBtn");
+    const authStatus = document.getElementById("authStatus");
+    const mainPanel = document.getElementById("mainPanel");
+    const caTableBody = document.getElementById("caTableBody");
+    const targetTableBody = document.getElementById("targetTableBody");
+    const refreshBtn = document.getElementById("refreshBtn");
+    const authTypeSel = document.getElementById("authType");
+    const passwordGroup = document.getElementById("passwordGroup");
+    const keyGroup = document.getElementById("keyGroup");
+    const setupForm = document.getElementById("setupForm");
+    const submitSetupBtn = document.getElementById("submitSetupBtn");
+    const setupStatus = document.getElementById("setupStatus");
+    const setupOutput = document.getElementById("setupOutput");
+    const scriptViewer = document.getElementById("scriptViewer");
+    const scriptContent = document.getElementById("scriptContent");
+    const closeScriptBtn = document.getElementById("closeScriptBtn");
+    const mcpModeSel = document.getElementById("mcpMode");
+    const includeLlmTokenChk = document.getElementById("includeLlmToken");
+    const mcpGuideContent = document.getElementById("mcpGuideContent");
+    const copyMcpGuideBtn = document.getElementById("copyMcpGuideBtn");
+    const mcpCopyStatus = document.getElementById("mcpCopyStatus");
+    let cachedLlmToken = "";
+
+    function renderMcpGuide() {
+      const brokerUrl = mcpModeSel.value === "lan"
+        ? "http://192.168.1.251:8480"
+        : "https://sb.niord.app";
+      const tokenVal = (includeLlmTokenChk.checked && cachedLlmToken)
+        ? cachedLlmToken
+        : "<請向管理員索取 LLM_TOKEN>";
+
+      mcpGuideContent.textContent =
+`請幫我安裝並設定「SSH Gate MCP Server」，以便你可以透過人類手機生物驗證申請臨時 SSH 存取。請依序執行以下步驟（適用於任何 Linux / macOS）：
+
+1. 自動偵測 OS 與 CPU 架構，從 Broker 下載對應的 sshgate-mcp 執行檔到 "$HOME/.local/bin/sshgate-mcp"：
+\`\`\`bash
+OS=$(uname -s | tr '[:upper:]' '[:lower:]')
+ARCH=$(uname -m)
+case "$ARCH" in
+  x86_64|amd64) ARCH="amd64" ;;
+  arm64|aarch64) ARCH="arm64" ;;
+  *) echo "Unsupported arch: $ARCH" >&2; exit 1 ;;
+esac
+mkdir -p "$HOME/.local/bin"
+curl -fsSL -H "Authorization: Bearer ${tokenVal}" \\
+  "${brokerUrl}/api/v1/downloads/sshgate-mcp-\${OS}-\${ARCH}" \\
+  -o "$HOME/.local/bin/sshgate-mcp"
+chmod +x "$HOME/.local/bin/sshgate-mcp"
+\`\`\`
+
+2. 取得你的 "$HOME/.local/bin/sshgate-mcp" 展開後的絕對路徑，並將以下設定加入你的 MCP Client 設定檔（例如 mcp_config.json / .mcp.json / ~/.claude.json）：
+\`\`\`json
+{
+  "mcpServers": {
+    "ssh-gate": {
+      "command": "<展開後的 $HOME/.local/bin/sshgate-mcp 絕對路徑>",
+      "args": ["--broker", "${brokerUrl}"],
+      "env": {
+        "SSHGATE_LLM_TOKEN": "${tokenVal}"
+      }
+    }
+  }
+}
+\`\`\`
+
+3. 執行 stdio Smoke Test 驗證（不會觸發手機通知）：
+\`\`\`bash
+printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}\\n{"jsonrpc":"2.0","id":2,"method":"tools/list"}\\n{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"sshgate_list_targets","arguments":{}}}\\n' \\
+  | SSHGATE_LLM_TOKEN="${tokenVal}" "$HOME/.local/bin/sshgate-mcp" --broker "${brokerUrl}"
+\`\`\`
+
+4. 使用規則：
+- 先呼叫 sshgate_list_targets 查詢可用的 server_id。
+- 需要遠端執行指令時呼叫 sshgate_exec，必須提供清晰的 reason（會顯示在管理員手機通知上），並等候人類生物驗證批核。`;
+    }
+
+    mcpModeSel.addEventListener("change", renderMcpGuide);
+    includeLlmTokenChk.addEventListener("change", renderMcpGuide);
+    copyMcpGuideBtn.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(mcpGuideContent.textContent);
+        mcpCopyStatus.textContent = "已複製至剪貼簿。";
+        mcpCopyStatus.className = "status ok";
+      } catch (e) {
+        mcpCopyStatus.textContent = "複製失敗，請手動選取內容複製。";
+        mcpCopyStatus.className = "status err";
+      }
+    });
+    renderMcpGuide();
+
+    function getToken() {
+      return sessionStorage.getItem("sshgate_admin_token") || "";
+    }
+
+    async function apiFetch(path, options = {}) {
+      const headers = Object.assign({}, options.headers || {}, {
+        "Authorization": "Bearer " + getToken()
+      });
+      const resp = await fetch(path, Object.assign({}, options, { headers }));
+      const text = await resp.text();
+      let json = null;
+      try { json = JSON.parse(text); } catch (_) {}
+      if (!resp.ok) {
+        const msg = (json && json.error) ? json.error : ("HTTP " + resp.status);
+        throw new Error(msg);
+      }
+      return json !== null ? json : text;
+    }
+
+    function setAuthStatus(msg, isErr) {
+      authStatus.textContent = msg;
+      authStatus.className = "status " + (isErr ? "err" : "ok");
+    }
+
+    async function loadOverview() {
+      try {
+        const data = await apiFetch("/api/v1/admin/overview");
+        mainPanel.classList.remove("hidden");
+        logoutBtn.classList.remove("hidden");
+        setAuthStatus("已驗證並連線。", false);
+        cachedLlmToken = data.llm_token || "";
+        renderMcpGuide();
+        renderCAs(data.cas || []);
+        renderTargets(data.targets || []);
+      } catch (err) {
+        mainPanel.classList.add("hidden");
+        setAuthStatus("驗證失敗：" + err.message, true);
+      }
+    }
+
+    function renderCAs(cas) {
+      caTableBody.innerHTML = "";
+      if (cas.length === 0) {
+        caTableBody.innerHTML = '<tr><td colspan="4" style="color:var(--muted);">尚未註冊任何 CA 金鑰。</td></tr>';
+        return;
+      }
+      for (const ca of cas) {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td>${escapeHtml(ca.label)}</td>
+          <td><code>${escapeHtml(ca.fingerprint)}</code></td>
+          <td>${escapeHtml(ca.created_at || "")}</td>
+          <td><button type="button" class="danger" data-del-ca="${escapeHtml(ca.id)}">刪除</button></td>
+        `;
+        tr.querySelector("[data-del-ca]").addEventListener("click", async () => {
+          if (!confirm("確定要刪除此 CA 金鑰嗎？")) return;
+          try {
+            await apiFetch("/api/v1/cas/" + encodeURIComponent(ca.id), { method: "DELETE" });
+            await loadOverview();
+          } catch (e) {
+            alert("刪除失敗：" + e.message);
+          }
+        });
+        caTableBody.appendChild(tr);
+      }
+    }
+
+    function renderTargets(targets) {
+      targetTableBody.innerHTML = "";
+      if (targets.length === 0) {
+        targetTableBody.innerHTML = '<tr><td colspan="5" style="color:var(--muted);">尚未設定任何目標伺服器。</td></tr>';
+        return;
+      }
+      for (const t of targets) {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td><strong>${escapeHtml(t.server_id)}</strong></td>
+          <td><code>${escapeHtml(t.host)}:${t.port}</code></td>
+          <td><code>${escapeHtml(t.target_linux_user)}</code></td>
+          <td><code>${escapeHtml(t.principal)}</code></td>
+          <td class="row">
+            <button type="button" class="secondary" data-view-script="${escapeHtml(t.server_id)}">檢視腳本</button>
+            <button type="button" class="danger" data-del-target="${escapeHtml(t.server_id)}">移除</button>
+          </td>
+        `;
+        tr.querySelector("[data-view-script]").addEventListener("click", async () => {
+          try {
+            const script = await apiFetch("/api/v1/targets/" + encodeURIComponent(t.server_id) + "/bootstrap.sh");
+            scriptContent.textContent = script;
+            scriptViewer.classList.remove("hidden");
+          } catch (e) {
+            alert("讀取腳本失敗：" + e.message);
+          }
+        });
+        tr.querySelector("[data-del-target]").addEventListener("click", async () => {
+          if (!confirm("確定要從 Broker 移除 " + t.server_id + " 嗎？")) return;
+          try {
+            await apiFetch("/api/v1/targets/" + encodeURIComponent(t.server_id), { method: "DELETE" });
+            await loadOverview();
+          } catch (e) {
+            alert("移除失敗：" + e.message);
+          }
+        });
+        targetTableBody.appendChild(tr);
+      }
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    authTypeSel.addEventListener("change", () => {
+      const isKey = authTypeSel.value === "private_key";
+      passwordGroup.classList.toggle("hidden", isKey);
+      keyGroup.classList.toggle("hidden", !isKey);
+    });
+
+    loginBtn.addEventListener("click", () => {
+      const val = tokenInput.value.trim();
+      if (!val) {
+        setAuthStatus("請輸入管理員權杖。", true);
+        return;
+      }
+      sessionStorage.setItem("sshgate_admin_token", val);
+      tokenInput.value = "";
+      loadOverview();
+    });
+
+    logoutBtn.addEventListener("click", () => {
+      sessionStorage.removeItem("sshgate_admin_token");
+      mainPanel.classList.add("hidden");
+      logoutBtn.classList.add("hidden");
+      setAuthStatus("已登出。", false);
+    });
+
+    refreshBtn.addEventListener("click", loadOverview);
+    closeScriptBtn.addEventListener("click", () => scriptViewer.classList.add("hidden"));
+
+    setupForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      submitSetupBtn.disabled = true;
+      setupStatus.textContent = "正在連線至目標伺服器執行設定…";
+      setupStatus.className = "status";
+      setupOutput.classList.add("hidden");
+
+      const payload = {
+        server_id: document.getElementById("serverId").value.trim(),
+        host: document.getElementById("host").value.trim(),
+        port: parseInt(document.getElementById("port").value, 10) || 22,
+        ssh_user: document.getElementById("sshUser").value.trim(),
+        target_linux_user: document.getElementById("targetLinuxUser").value.trim(),
+        auth_type: authTypeSel.value,
+        password: document.getElementById("sshPassword").value,
+        private_key: document.getElementById("privateKey").value,
+        passphrase: document.getElementById("passphrase").value,
+        sudo_password: document.getElementById("sudoPassword").value,
+        host_key_fingerprint: document.getElementById("hostFp").value.trim(),
+        trust_on_first_use: document.getElementById("tofu").checked
+      };
+
+      // Clear sensitive inputs immediately after reading.
+      document.getElementById("sshPassword").value = "";
+      document.getElementById("privateKey").value = "";
+      document.getElementById("passphrase").value = "";
+      document.getElementById("sudoPassword").value = "";
+
+      try {
+        const res = await apiFetch("/api/v1/targets/setup", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        setupStatus.textContent = "設定成功：Principal=" + res.principal + "，主機指紋=" + res.host_key_fingerprint;
+        setupStatus.className = "status ok";
+        setupOutput.textContent = res.output || "";
+        if (res.output) setupOutput.classList.remove("hidden");
+        await loadOverview();
+      } catch (err) {
+        setupStatus.textContent = "設定失敗：" + err.message;
+        setupStatus.className = "status err";
+      } finally {
+        submitSetupBtn.disabled = false;
+      }
+    });
+
+    if (getToken()) {
+      loadOverview();
+    }
+  </script>
+</body>
+</html>
