@@ -420,12 +420,14 @@ echo "SSHGATE_CA_SYNC_OK count=%d"
 }
 
 // ExecuteCertCASync connects to a target server using a human-approved ephemeral SSH certificate
-// and updates /etc/ssh/sshgate_user_ca.pub without storing any persistent credentials.
+// and applies the full idempotent SSHGate configuration (CAs, normal + root principals, sshd_config).
 func ExecuteCertCASync(
 	ctx context.Context,
 	host string,
 	port int,
-	linuxUser string,
+	sshLoginUser string,
+	targetLinuxUser string,
+	principal string,
 	ephemeralPriv ed25519.PrivateKey,
 	certAuthorized string,
 	sudoPassword string,
@@ -434,7 +436,7 @@ func ExecuteCertCASync(
 	sudoBytes := []byte(sudoPassword)
 	defer zeroBytes(sudoBytes)
 
-	script, err := BuildSyncCAsScript(caPubKeys)
+	script, err := BuildSetupScript(caPubKeys, targetLinuxUser, principal)
 	if err != nil {
 		return "", err
 	}
@@ -458,7 +460,7 @@ func ExecuteCertCASync(
 	}
 
 	sshCfg := &ssh.ClientConfig{
-		User:            linuxUser,
+		User:            sshLoginUser,
 		Auth:            []ssh.AuthMethod{ssh.PublicKeys(certSigner)},
 		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
 		Timeout:         15 * time.Second,
@@ -486,7 +488,7 @@ func ExecuteCertCASync(
 
 	var stdinBuf bytes.Buffer
 	var cmd string
-	if linuxUser == "root" {
+	if sshLoginUser == "root" {
 		cmd = "bash -s"
 		stdinBuf.WriteString(script)
 	} else if len(sudoBytes) > 0 {

@@ -293,6 +293,8 @@ func (s *Server) handleSyncCAs(w http.ResponseWriter, r *http.Request) {
 				t.Host,
 				t.Port,
 				finalReq.TargetLinuxUser,
+				t.TargetLinuxUser,
+				t.Principal,
 				priv,
 				finalReq.Certificate,
 				body.SudoPassword,
