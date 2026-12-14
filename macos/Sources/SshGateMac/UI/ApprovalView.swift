@@ -1,13 +1,23 @@
 import AppKit
+import Combine
 import SwiftUI
+import UserNotifications
 
 private func L(_ key: String) -> String {
     NSLocalizedString(key, bundle: .module, comment: "")
 }
 
+private struct RequestsContentHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
 public struct ApprovalView: View {
 
     @ObservedObject var viewModel: AppViewModel
+    @ObservedObject private var notificationManager = NotificationManager.shared
     var showWindowButton: Bool = true
     @Environment(\.openWindow) private var openWindow
 
@@ -15,6 +25,7 @@ public struct ApprovalView: View {
     @State private var draftUrl = ""
     @State private var draftToken = ""
     @State private var nowEpoch: TimeInterval = Date().timeIntervalSince1970
+    @State private var requestsContentHeight: CGFloat = 220
 
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
@@ -27,6 +38,9 @@ public struct ApprovalView: View {
         VStack(alignment: .leading, spacing: 12) {
             headerBar
             connectionBanner
+            if notificationManager.authorizationStatus == .notDetermined || notificationManager.authorizationStatus == .denied {
+                notificationBanner
+            }
             if let banner = viewModel.statusBanner {
                 Text(banner)
                     .font(.caption)
@@ -48,6 +62,9 @@ public struct ApprovalView: View {
         .onReceive(timer) { date in
             nowEpoch = date.timeIntervalSince1970
         }
+        .onAppear {
+            notificationManager.refreshAuthorizationStatus()
+        }
     }
 
     private var headerBar: some View {
@@ -57,6 +74,14 @@ public struct ApprovalView: View {
             Text(L("app_name"))
                 .font(.headline)
             Spacer()
+            Button {
+                viewModel.sendTestNotification()
+            } label: {
+                Image(systemName: "bell.badge")
+            }
+            .buttonStyle(.borderless)
+            .help(L("notif_btn_test"))
+
             Button {
                 viewModel.reconnect(force: true)
             } label: {
@@ -96,6 +121,37 @@ public struct ApprovalView: View {
             Text(label)
                 .font(.subheadline.weight(.medium))
             Spacer()
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(color.opacity(0.14))
+        .cornerRadius(6)
+    }
+
+    private var notificationBanner: some View {
+        let isDenied = notificationManager.authorizationStatus == .denied
+        let color: Color = isDenied ? .red : .orange
+
+        return HStack(spacing: 8) {
+            Image(systemName: "bell.slash.fill")
+                .foregroundColor(color)
+            Text(L(isDenied ? "notif_status_denied" : "notif_status_not_determined"))
+                .font(.caption)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            if isDenied {
+                Button(L("notif_btn_open_settings")) {
+                    notificationManager.openNotificationSettings()
+                }
+                .controlSize(.small)
+            } else {
+                Button(L("notif_btn_request")) {
+                    NSApp.activate(ignoringOtherApps: true)
+                    notificationManager.requestAuthorization()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
@@ -158,8 +214,19 @@ public struct ApprovalView: View {
                             requestCard(req)
                         }
                     }
+                    .padding(1)
+                    .background(
+                        GeometryReader { proxy in
+                            Color.clear.preference(key: RequestsContentHeightKey.self, value: proxy.size.height)
+                        }
+                    )
                 }
-                .frame(maxHeight: 280)
+                .frame(height: min(max(requestsContentHeight, 180), 360))
+                .onPreferenceChange(RequestsContentHeightKey.self) { height in
+                    if height > 0 && abs(requestsContentHeight - height) > 1 {
+                        requestsContentHeight = height
+                    }
+                }
             }
         }
     }
@@ -209,6 +276,8 @@ public struct ApprovalView: View {
             }
             .padding(.top, 4)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
         .padding(10)
         .background(Color(nsColor: .controlBackgroundColor))
         .overlay(

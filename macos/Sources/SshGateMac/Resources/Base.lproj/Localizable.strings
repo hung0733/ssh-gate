@@ -36,3 +36,12 @@
 "notif_body" = "%@（有效 %d 秒）— %@";
 "badge_privileged" = "⚠️ 特權請求：ROOT / SUDO";
 "biometric_reason_privileged" = "⚠️ 驗證身分以簽發 ROOT 特權憑證（目標：%@）";
+"notif_status_not_determined" = "尚未授權系統通知，將無法彈出審批提醒";
+"notif_status_denied" = "系統通知已停用，請於「系統設定」開啟";
+"notif_btn_request" = "允許通知";
+"notif_btn_open_settings" = "開啟設定";
+"notif_btn_test" = "測試通知";
+"notif_test_title" = "SSH Gate 測試通知";
+"notif_test_body" = "通知功能運作正常，收到 SSH 存取請求時將會彈出提醒。";
+"notif_test_sent" = "已傳送測試通知";
+"notif_error" = "通知傳送失敗：%@";

@@ -1,15 +1,20 @@
 import AppKit
 import SwiftUI
 
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        Task { @MainActor in
+            NotificationManager.shared.configure()
+        }
+    }
+}
+
 @main
 struct SshGateMacApp: App {
 
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var viewModel = AppViewModel()
     @Environment(\.openWindow) private var openWindow
-
-    init() {
-        NotificationManager.shared.configure()
-    }
 
     var body: some Scene {
         MenuBarExtra {

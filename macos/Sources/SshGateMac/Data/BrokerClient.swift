@@ -16,6 +16,8 @@ public final class BrokerClient: NSObject {
     private var currentUrl = ""
     private var currentToken = ""
     private var shouldStayConnected = false
+    private var hasReceivedInitialSnapshot = false
+    private var notifiedRequestIds = Set<String>()
     private var state: ConnectionState = .disconnected {
         didSet { onConnectionChange?(state) }
     }
@@ -183,9 +185,21 @@ public final class BrokerClient: NSObject {
         case "snapshot":
             let list = (env.requests ?? []).filter { $0.status == "pending" }
             pendingRequests = list
+            if !hasReceivedInitialSnapshot {
+                hasReceivedInitialSnapshot = true
+                for req in list {
+                    notifiedRequestIds.insert(req.id)
+                }
+            } else {
+                for req in list where !notifiedRequestIds.contains(req.id) {
+                    notifiedRequestIds.insert(req.id)
+                    onNewRequest?(req)
+                }
+            }
         case "new_request":
             guard let req = env.request, req.status == "pending" else { return }
-            let isNew = !pendingRequests.contains(where: { $0.id == req.id })
+            let isNew = !notifiedRequestIds.contains(req.id)
+            notifiedRequestIds.insert(req.id)
             pendingRequests = pendingRequests.filter { $0.id != req.id } + [req]
             if isNew {
                 onNewRequest?(req)

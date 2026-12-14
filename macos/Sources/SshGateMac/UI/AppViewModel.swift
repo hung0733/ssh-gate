@@ -67,6 +67,21 @@ public final class AppViewModel: ObservableObject {
         brokerClient.connect(brokerUrl: brokerUrl, approverToken: approverToken, force: force)
     }
 
+    public func sendTestNotification() {
+        NotificationManager.shared.postTestNotification { [weak self] result in
+            guard let self = self else { return }
+            switch result {
+            case .success:
+                self.showBanner(NSLocalizedString("notif_test_sent", bundle: .module, comment: ""), isError: false)
+            case .failure(let error):
+                self.showBanner(
+                    String(format: NSLocalizedString("notif_error", bundle: .module, comment: ""), error.localizedDescription),
+                    isError: true
+                )
+            }
+        }
+    }
+
     public func registerCa() {
         Task {
             do {
