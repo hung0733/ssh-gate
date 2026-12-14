@@ -89,7 +89,13 @@ export SSHGATE_LLM_TOKEN="<你嘅 LLM_TOKEN>"
 
 ---
 
-### 5. MCP Server 設定（接駁 LLM / AI Client）
+### 5. macOS 背景審批插件（Mac mini / Mac）
+
+`macos/` 目錄提供原生 SwiftUI 背景常駐 Menu Bar App（支援原生桌面通知＋Apple Secure Enclave / Touch ID 簽發）。詳細編譯與開機自啟安裝步驟請參閱 [macos/README.md](macos/README.md)。
+
+---
+
+### 6. MCP Server 設定（接駁 LLM / AI Client）
 
 `sshgate-mcp` 已經編譯安裝到 `/home/hung0733/.local/bin/sshgate-mcp`，提供兩個 MCP tools：
 - `sshgate_list_targets`：列出可用目標伺服器
